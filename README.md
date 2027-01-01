@@ -110,6 +110,35 @@ process.
 Steps 3 and 4 output a number of additional files.
 These are all written to a dedicated directory named `_mutations`.
 
+### Repeated and sandboxed builds with Dune
+
+Dune may remove the extra `.muts` files on the next build or discard
+them when preprocessing in a sandbox. To keep mutations with the
+preprocessed module, opt in when configuring the instrumentation:
+
+```lisp
+(library
+ (name lib)
+ (instrumentation (backend mutaml -mutaml-embed)))
+```
+
+Build as in step 2. For a library with `src/a.ml` and `src/b.ml`,
+run the tests with:
+
+```
+$ mutaml-runner --pp src/a.pp.ml --pp src/b.pp.ml _build/default/test/mytests.exe
+```
+
+Each `--pp` selects one binary AST produced by Dune in the build
+context. List the modules you want to test, even if only one changed.
+The mutation data travels with each `.pp.ml` target, so cached modules
+retain their own mutations. Only use files from your own trusted build.
+This requires Dune's separate preprocessing step. It does not support
+staged preprocessing.
+
+In this mode the preprocessor skips writing separate `.muts` files and
+the shared index. Use `--pp` instead of `--muts`. The report command
+is unchanged.
 
 
 Instrumentation Options and Environment Variables
@@ -206,10 +235,9 @@ rebuild](https://github.com/ocaml/dune/issues/4390). This can affect
   Mutaml, e.g., in case just an environment variable changed. `dune
   clean` is a crude but effective work-around to this issue.
 
-- The output files to `_build/default` are not registered with `dune`.
-  This means rerunning steps 2,3,4 above will fail, as the additional
-  output files in `_build/default` are not cached by `dune` and hence
-  deleted. Again `dune clean` is a crude but effective work-around.
+- By default, the extra files in `_build/default` are not registered
+  with Dune. To repeat steps 2–4 without a clean build, see
+  [Repeated and sandboxed builds with Dune](#repeated-and-sandboxed-builds-with-dune).
 
 - ...
 
