@@ -42,12 +42,11 @@ let add_preamble structure input_name =
   structure
 
 (** Write mutations of a file 'src/lib.ml' to a 'src/lib.muts' *)
-let write_muts_file input_name mutations =
-  let output_name = Filename.(remove_extension input_name) ^ ".muts" in
+let write_muts_file input_name json =
+  let output_name = Mutaml_common.muts_file_name input_name in
   Printf.printf "Writing mutation info to %s\n%!"  output_name;
   let ch = open_out output_name in
-  let ys = mutations |> List.rev |> List.map Mutaml_common.mutant_to_yojson in
-  Yojson.Safe.to_channel ch (`List ys);
+  Yojson.Safe.to_channel ch json;
   close_out ch;
   output_name
 
@@ -63,6 +62,7 @@ let string_of_exp = Pprintast.string_of_expression
 
 module Options =
 struct
+  let embed = ref false
   let seed = ref 0
   let mut_rate = ref 100
   let gadt = ref false
@@ -520,7 +520,14 @@ class mutate_mapper (rs : RS.t) =
     let mut_count = List.length mutations in
     Printf.printf "Created %i mutation%s of %s\n%!" mut_count (if mut_count=1 then "" else "s") input_name;
 
-    let output_name = write_muts_file input_name mutations in
-    let () = append_muts_file_to_log output_name in
-    errs @ (add_preamble instrumented_ast input_name)
+    let json = `List (List.rev_map Mutaml_common.mutant_to_yojson mutations) in
+    let structure = add_preamble instrumented_ast input_name in
+    if !Options.embed then
+      (* Dune tracks the .pp.ml target, including in sandboxed and cached builds. *)
+      let loc = Location.in_file input_name in
+      let data = Ast_builder.Default.estring ~loc (Yojson.Safe.to_string json) in
+      errs @ ([%stri [@@@mutaml.mutations [%e data]]] :: structure)
+    else (
+      append_muts_file_to_log (write_muts_file input_name json);
+      errs @ structure)
 end

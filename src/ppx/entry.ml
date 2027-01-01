@@ -15,6 +15,7 @@ struct
   let set_gadt s = (gadt := Some s)
 
   let arg_spec = [
+    ("-mutaml-embed", Arg.Set Mutaml_ppx.Options.embed, " Store mutations in the preprocessed AST");
     ("-seed",     Arg.Int set_seed,  " Set randomness seed for mutaml's instrumentation");
     ("-mut-rate", Arg.Int set_rate,  " Set probability in % of mutating a syntax tree node (default: 50%)");
     ("-gadt",     Arg.Bool set_gadt, " Allow only pattern mutations compatible with GADTs (default: true)");

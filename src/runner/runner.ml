@@ -29,10 +29,13 @@ struct
     exit 1
 
   let muts_file = ref ""
+  let pp_files = ref []
   let build_ctx = ref ""
   let arg_spec =
     Arg.align
       [("--muts",          Arg.Set_string muts_file, " Run mutations in the given muts-file");
+       ("--pp", Arg.String (fun f -> pp_files := f :: !pp_files),
+        " Read embedded mutations from a .pp.ml file (repeatable)");
        ("--build-context", Arg.Set_string build_ctx, " Specify the build context to read from")]
 end
 
@@ -69,18 +72,43 @@ let read_instrumentation_overview ppx_output_prefix file_name =
   with Sys_error msg ->
     fail_and_exit (Printf.sprintf "Could not read file %s - %s" file_name msg)
 
+let mutations_of_json file_name = function
+  | `List ys -> List.map mutant_of_yojson_exn ys
+  | _        -> fail_and_exit ("Could not parse " ^ file_name)
+
 let read_module_mutations_json ppx_output_prefix file_name =
   try
-    let ch = open_in (full_ppx_path ppx_output_prefix file_name) in
-    let mutants = match Yojson.Safe.from_channel ch with
-      | `List ys -> List.map mutant_of_yojson_exn ys
-      | _        -> fail_and_exit ("Could not parse " ^ file_name)
-    in
-    mutants
+    let json = Yojson.Safe.from_file (full_ppx_path ppx_output_prefix file_name) in
+    mutations_of_json file_name json
   with Sys_error msg ->
     fail_and_exit (Printf.sprintf "Could not read file %s - %s" file_name msg)
      | Failure msg ->
        fail_and_exit (Printf.sprintf "Failure while reading file %s - %s" file_name msg)
+
+let read_embedded_mutations ppx_output_prefix file_name =
+  let open Ppxlib in
+  let error msg = fail_and_exit (Printf.sprintf "Could not read %s - %s" file_name msg) in
+  let metadata item = match item.pstr_desc with
+    | Pstr_attribute attr when attr.attr_name.txt = "mutaml.mutations" ->
+      Ast_pattern.parse Ast_pattern.(single_expr_payload (estring __))
+        attr.attr_loc ~on_error:(fun () -> error "Invalid mutaml.mutations attribute")
+        attr.attr_payload Option.some
+    | _ -> None
+  in
+  try
+    match Ast_io.read_binary (full_ppx_path ppx_output_prefix file_name) with
+    | Error msg -> error msg
+    | Ok ast ->
+      let items = match Ast_io.get_ast ast with Impl items -> items | Intf _ -> [] in
+      match List.filter_map metadata items with
+      | [json] ->
+        let name = muts_file_name (Ast_io.get_input_name ast) in
+        name, mutations_of_json file_name (Yojson.Safe.from_string json)
+      | [] -> error "No embedded mutations. Build with -mutaml-embed"
+      | _ -> error "Multiple mutaml.mutations attributes"
+  with
+  | Sys_error msg | Failure msg | Yojson.Json_error msg -> error msg
+  | End_of_file -> error "Incomplete AST"
 
 let read_all_mutations ppx_output_prefix file_name =
   let mut_files = read_instrumentation_overview ppx_output_prefix file_name in
@@ -166,15 +194,23 @@ let () =
       | "", opt -> Option.fold ~some:Fun.id opt ~none:defaults.ppx_output_prefix
       | s, _opt -> s in
     let mut_file = defaults.mutaml_mut_file in
-    let mutants = match !CLI.muts_file with
-      | ""        ->
+    let mutants = match !CLI.muts_file, !CLI.pp_files with
+      | "", [] ->
         let ms = read_all_mutations ppx_output_prefix mut_file in
         validate_mutants mut_file ms;
         ms
-      | muts_file ->
+      | "", files ->
+        let ms = List.rev_map (read_embedded_mutations ppx_output_prefix) files in
+        let names = List.map fst ms in
+        if List.length names <> List.length (List.sort_uniq String.compare names)
+        then fail_and_exit "Multiple --pp files refer to the same module";
+        validate_mutants "the supplied .pp.ml files" ms;
+        ms
+      | muts_file, [] ->
         let mpair = (muts_file,read_module_mutations_json ppx_output_prefix muts_file) in
         validate_muts_file mpair;
         [mpair]
+      | _, _ -> fail_and_exit "Cannot combine --muts and --pp"
     in
     ensure_output_dir defaults.output_file_prefix;
     run_all_mutation_tests !test_cmd mutants;

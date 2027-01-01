@@ -15,6 +15,8 @@ let defaults =
     mutaml_report_file  = "mutaml-report.json"
   }
 
+let muts_file_name input_name = Filename.remove_extension input_name ^ ".muts"
+
 let full_ppx_path ppx_output_prefix fname =
   if Filename.is_implicit fname
   then Filename.concat ppx_output_prefix fname
